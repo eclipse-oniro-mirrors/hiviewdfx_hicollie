@@ -2616,18 +2616,6 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_ThreadSamplerSigHandlerAtomic_001,
 }
 
 /**
- * @tc.name: WatchdogInnerTest_BeginTimeMutex_001
- * @tc.desc: Verify InitBeginFunc and InitEndFunc use beginTimeMutex_ correctly
- * @tc.type: FUNC
- */
-HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_BeginTimeMutex_001, TestSize.Level1)
-{
-    auto& inner = WatchdogInner::GetInstance();
-    EXPECT_TRUE(inner.beginTimeMutex_.try_lock());
-    inner.beginTimeMutex_.unlock();
-}
- 
-/**
  * @tc.name: WatchdogInnerTest_SetScrollSampleInterval_001
  * @tc.desc: test SetScrollSampleInterval with valid interval
  * @tc.type: FUNC
@@ -2639,6 +2627,18 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_SetScrollSampleInterval_001, TestS
  
     WatchdogInner::GetInstance().SetScrollSampleInterval(100); // test value
     EXPECT_EQ(WatchdogInner::GetInstance().scrollSampleInterval_.load(), 100);
+}
+
+/**
+ * @tc.name: WatchdogInnerTest_BeginTimeMutex_001
+ * @tc.desc: Verify InitBeginFunc and InitEndFunc use beginTimeMutex_ correctly
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_BeginTimeMutex_001, TestSize.Level1)
+{
+    auto& inner = WatchdogInner::GetInstance();
+    EXPECT_TRUE(inner.beginTimeMutex_.try_lock());
+    inner.beginTimeMutex_.unlock();
 }
 } // namespace HiviewDFX
 } // namespace OHOS
