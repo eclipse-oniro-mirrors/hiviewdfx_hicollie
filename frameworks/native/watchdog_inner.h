@@ -100,6 +100,7 @@ public:
     void SetSpecifiedProcessName(const std::string& name);
     std::string GetSpecifiedProcessName();
     void SetScrollState(bool isScroll);
+    void SetScrollSampleInterval(int interval);
     std::string StartSample(int duration, int interval);
     std::string StopSample(int sampleCount);
     bool CheckSample(const TimePoint& endTime, int64_t durationTime);
@@ -240,6 +241,7 @@ private:
     int reservedTime_ {DEFAULT_RESERVED_TIME};
     static std::atomic_bool isTestExist_;
     static ffrt::mutex taskIdCntMtx_;
+    std::atomic_int scrollSampleInterval_ {SCROLL_SAMPLE_INTERVAL_DEFAULT};
 };
 } // end of namespace HiviewDFX
 } // end of namespace OHOS

@@ -131,7 +131,6 @@ constexpr int SAMPLE_REPORT_TIMES_MIN = 1;
 constexpr int SAMPLE_REPORT_TIMES_MAX = 3;
 constexpr int SAMPLE_EXTRA_COUNT = 4;
 constexpr int IGNORE_STARTUP_TIME_MIN = 3; // 3s
-constexpr int SCROLL_INTERVAL = 50; // 50ms
 constexpr int DEFAULT_SAMPLE_VALUE = 1;
 constexpr int AUTO_STOP_CHECKER_INTERVAL = 60 * 1000; // 60S
 constexpr int CPU_FREQ_DECIMAL_BASE = 10;
@@ -689,9 +688,10 @@ bool WatchdogInner::CheckSample(const TimePoint& endTime, int64_t durationTime)
     if (!isScroll) {
         return EnableAppStartSample(startSlowContent_, durationTime, isScroll);
     }
+    int scrollSampleInterval = scrollSampleInterval_.load();
     if (!EnableAppStartSample(scrollSlowContent_, durationTime, isScroll) &&
-        durationTime > SCROLL_INTERVAL && !scrollSlowContent_.enableStartSample.load()) {
-        return StartScrollProfile(endTime, durationTime, SCROLL_INTERVAL);
+        durationTime > scrollSampleInterval && !scrollSlowContent_.enableStartSample.load()) {
+        return StartScrollProfile(endTime, durationTime, scrollSampleInterval);
     }
     return false;
 }
@@ -2369,6 +2369,11 @@ std::string WatchdogInner::GetSpecifiedProcessName()
 void WatchdogInner::SetScrollState(bool isScroll)
 {
     isScroll_ = isScroll;
+}
+
+void WatchdogInner::SetScrollSampleInterval(int interval)
+{
+    scrollSampleInterval_.store(interval);
 }
 
 int32_t WatchdogInner::GetReservedTimeForLogging()

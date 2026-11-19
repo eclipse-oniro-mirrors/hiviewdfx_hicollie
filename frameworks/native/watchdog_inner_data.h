@@ -53,6 +53,7 @@ constexpr int SET_TIMES_FLAG = 1;
 constexpr int ENABLE_TREE_FORMAT = 1;
 constexpr int DEFAULT_RESERVED_TIME = 3500; // 3.5s
 constexpr int BETA_RESERVED_TIME = 6000; // 6s
+constexpr int SCROLL_SAMPLE_INTERVAL_DEFAULT = 50; // 50ms
 
 using TimePoint = AppExecFwk::InnerEvent::TimePoint;
 

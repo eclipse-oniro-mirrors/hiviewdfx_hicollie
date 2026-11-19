@@ -2626,5 +2626,19 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_BeginTimeMutex_001, TestSize.Level
     EXPECT_TRUE(inner.beginTimeMutex_.try_lock());
     inner.beginTimeMutex_.unlock();
 }
+ 
+/**
+ * @tc.name: WatchdogInnerTest_SetScrollSampleInterval_001
+ * @tc.desc: test SetScrollSampleInterval with valid interval
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_SetScrollSampleInterval_001, TestSize.Level1)
+{
+    WatchdogInner::GetInstance().SetScrollSampleInterval(33);
+    EXPECT_EQ(WatchdogInner::GetInstance().scrollSampleInterval_.load(), 33);
+ 
+    WatchdogInner::GetInstance().SetScrollSampleInterval(100); // test value
+    EXPECT_EQ(WatchdogInner::GetInstance().scrollSampleInterval_.load(), 100);
+}
 } // namespace HiviewDFX
 } // namespace OHOS
