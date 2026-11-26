@@ -131,6 +131,11 @@ void Watchdog::SetScrollState(bool isScroll)
     WatchdogInner::GetInstance().SetScrollState(isScroll);
 }
 
+void Watchdog::SetScrollSampleInterval(int interval)
+{
+    WatchdogInner::GetInstance().SetScrollSampleInterval(interval);
+}
+
 std::string Watchdog::StartSample(int duration, int interval)
 {
     return WatchdogInner::GetInstance().StartSample(duration, interval);

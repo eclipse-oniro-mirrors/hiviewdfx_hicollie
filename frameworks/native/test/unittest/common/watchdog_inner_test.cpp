@@ -2645,6 +2645,20 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_ThreadSamplerSigHandlerAtomic_001,
 }
 
 /**
+ * @tc.name: WatchdogInnerTest_SetScrollSampleInterval_001
+ * @tc.desc: test SetScrollSampleInterval with valid interval
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_SetScrollSampleInterval_001, TestSize.Level1)
+{
+    WatchdogInner::GetInstance().SetScrollSampleInterval(33);
+    EXPECT_EQ(WatchdogInner::GetInstance().scrollSampleInterval_.load(), 33);
+ 
+    WatchdogInner::GetInstance().SetScrollSampleInterval(100); // test value
+    EXPECT_EQ(WatchdogInner::GetInstance().scrollSampleInterval_.load(), 100);
+}
+
+/**
  * @tc.name: WatchdogInnerTest_BeginTimeMutex_001
  * @tc.desc: Verify InitBeginFunc and InitEndFunc use beginTimeMutex_ correctly
  * @tc.type: FUNC

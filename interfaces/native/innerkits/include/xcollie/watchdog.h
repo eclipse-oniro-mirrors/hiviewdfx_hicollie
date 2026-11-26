@@ -174,6 +174,13 @@ public:
     void SetScrollState(bool isScroll);
 
     /**
+     * @brief Set scroll sample interval (i.e. the scroll jank threshold in millisecond).
+     *
+     * @param interval the scroll sample interval in millisecond
+     */
+    void SetScrollSampleInterval(int interval);
+    
+    /**
      * @brief Start freeze stack sample.
      */
     std::string StartSample(int duration, int interval);
