@@ -1793,17 +1793,17 @@ void WatchdogInner::AddKickWatchdog()
             return;
         };
 
-        g_fd = open(SYS_KERNEL_HUNGTASK_USERLIST, O_WRONLY);
+        g_fd = open(HUNGTASK_USERLIST, O_WRONLY);
         if (g_fd < 0) {
-            g_fd = open(HUNGTASK_USERLIST, O_WRONLY);
+            g_fd = open(SYS_KERNEL_HUNGTASK_USERLIST, O_WRONLY);
             if (g_fd < 0) {
                 XCOLLIE_KLOGE("can't open hungtask file, errno:%{public}d", errno);
                 return;
             }
+            XCOLLIE_KLOGE("linux kernel");
+        } else {
             XCOLLIE_KLOGE("hmos kernel");
             isHmos = true;
-        } else {
-            XCOLLIE_KLOGE("linux kernel");
         }
         fdsan_exchange_owner_tag(g_fd, 0, LOG_DOMAIN);
 
