@@ -1,0 +1,43 @@
+{
+    "name": "@ohos/hicollie_lite",
+    "description": "HiCollie watchdog and AppFreeze reporting for small systems.",
+    "version": "1.0",
+    "license": "Apache License 2.0",
+    "publishAs": "code-segment",
+    "segment": {
+        "destPath": "base/hiviewdfx/hicollie"
+    },
+    "dirs": {},
+    "scripts": {},
+    "component": {
+        "name": "hicollie_lite",
+        "subsystem": "hiviewdfx",
+        "features": [
+            "hicollie_lite_timer_enable",
+            "hicollie_lite_kernel_heartbeat_enable",
+            "hicollie_lite_fault_reporter_enable",
+            "hicollie_lite_binder_peer_capture_enable",
+            "hicollie_lite_process_capture_enable",
+            "hicollie_lite_hisysevent_enable"
+        ],
+        "syscap": [
+            "SystemCapability.HiviewDFX.HiCollie"
+        ],
+        "adapted_system_type": [
+            "small"
+        ],
+        "rom": "",
+        "ram": "",
+        "deps": {
+            "components": [],
+            "third_party": []
+        },
+        "build": {
+            "sub_component": [
+                "//base/hiviewdfx/hicollie/frameworks/lite:hicollie_lite"
+            ],
+            "inner_kits": [],
+            "test": []
+        }
+    }
+}
