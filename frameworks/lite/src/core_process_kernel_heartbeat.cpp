@@ -36,7 +36,6 @@ struct HeartbeatState {
     bool checked = false;
     bool eligible = false;
     bool registered = false;
-    bool kickConfirmed = false;
     unsigned attempts = 0;
     uint64_t nextNs = 0;
 };
@@ -85,7 +84,6 @@ void Close()
         g_state.fd = -1;
     }
     g_state.registered = false;
-    g_state.kickConfirmed = false;
 }
 
 void LogRegistered()
@@ -121,15 +119,11 @@ bool RegisterOnce(uint64_t nowNs)
 
 bool KickOnce(uint64_t nowNs)
 {
-    if (g_state.kickConfirmed) {
-        return true;
-    }
     if (!Send("kick")) {
         Close();
         g_state.nextNs = nowNs + SECOND_NS;
         return false;
     }
-    g_state.kickConfirmed = true;
     HicollieLiteLogInfo("CORE_KERNEL_HEARTBEAT kick=CONFIRMED pid=%{public}d", g_state.pid);
     return true;
 }
