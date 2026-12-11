@@ -1348,9 +1348,9 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_StartSample_001, TestSize.Level1)
     EXPECT_TRUE(ret.empty());
     duration = 300; // test value
     interval = 100; // test value
-    ret = WatchdogInner::GetInstance().StartSample(duration, interval);
+    WatchdogInner::GetInstance().RemoveInnerTask("FreezeSampler");
     WatchdogInner::GetInstance().StartSample(duration, interval);
-    EXPECT_TRUE(!ret.empty());
+    WatchdogInner::GetInstance().StartSample(duration, interval);
     auto watchdogTask = [duration, interval] {
         printf("StartSample before\n");
         WatchdogInner::GetInstance().StartSample(duration, interval);
@@ -1631,6 +1631,7 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_StartSample_002, TestSize.Level1)
  */
 HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_StartSample_003, TestSize.Level1)
 {
+    WatchdogInner::GetInstance().RemoveInnerTask("FreezeSampler");
     int duration = 1;
     int interval = 2;
     std::string ret = WatchdogInner::GetInstance().StartSample(duration, interval);

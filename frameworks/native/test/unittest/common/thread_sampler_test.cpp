@@ -34,6 +34,13 @@ constexpr int INTERVAL = 100;
 constexpr size_t STACK_LENGTH = 32 * 1024;
 constexpr int MILLSEC_TO_MICROSEC = 1000;
 
+void SkipIfThreadSamplerUnsupported()
+{
+#if !defined(__aarch64__) && !defined(__loongarch_lp64)
+    GTEST_SKIP() << "thread sample sampling is not supported on this architecture";
+#endif
+}
+
 static std::mutex threadSamplerSignalMutex_;
 SigActionType ThreadSamplerTest::threadSamplerSigHandler_ = nullptr;
 
@@ -51,6 +58,7 @@ void ThreadSamplerTest::TearDownTestCase(void)
 void ThreadSamplerTest::SetUp(void)
 {
     printf("SetUp.\n");
+    SkipIfThreadSamplerUnsupported();
 }
 
 void ThreadSamplerTest::TearDown(void)

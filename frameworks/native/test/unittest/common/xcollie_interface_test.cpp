@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <unistd.h>
 
 #include "xcollie.h"
 #include "watchdog.h"
@@ -268,6 +269,9 @@ HWTEST_F(XCollieInterfaceTest, StrSplitTest_001, TestSize.Level1)
  */
 HWTEST_F(XCollieInterfaceTest, GetBinderPeerPidsTest_001, TestSize.Level1)
 {
+    if (access("/proc/transaction_proc", F_OK) != 0) {
+        GTEST_SKIP() << "path is not available on this device";
+    }
     std::set<int> syncPids;
     std::set<int> asyncPids;
     TerminalBinderInfo terminalBinder = {0, 0};
