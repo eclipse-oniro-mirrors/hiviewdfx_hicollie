@@ -69,11 +69,10 @@ size_t InitFpBacktraceAndStitch()
     static std::once_flag onceFlag;
     static size_t initResult = 0;
     std::call_once(onceFlag, [] {
-        OHOS::HiviewDFX::FpBacktrace* fpBacktrace = std::unique_ptr<OHOS::HiviewDFX::FpBacktrace>(
-            OHOS::HiviewDFX::FpBacktrace::CreateInstance(false));
+        OHOS::HiviewDFX::FpBacktrace* fpBacktrace = OHOS::HiviewDFX::FpBacktrace::CreateInstance(false);
         if (fpBacktrace != nullptr) {
             LoadStitchFunc();
-            g_fpBacktrace.store(fpBacktrace.get(), std::memory_order_release);
+            g_fpBacktrace.store(fpBacktrace, std::memory_order_release);
             initResult = 1;
         }
     });
