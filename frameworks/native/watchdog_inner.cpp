@@ -1616,7 +1616,18 @@ uint64_t WatchdogInner::FetchNextTask(uint64_t now, WatchdogTask& task)
         if ((queuedTask.name == KICK_WATCHDOG_TASK) && (leftTimeMill > KICK_WATCHDOG_INTERVAL) && g_kickWatchdog) {
             return KICK_WATCHDOG_INTERVAL;
         }
-        return queuedTask.nextTickTime - now;
+        if (leftTimeMill > DEFAULT_TIMEOUT) {
+            static int overMaxCount = 0;
+            if (++overMaxCount <= KICK_PRINT_COUNT) {
+                XCOLLIE_LOGE("leftTimeMill %{public}" PRIu64 "ms exceeds max %{public}" PRIu64 "ms,"
+                    "now:%{public}" PRIu64 "ms, nextTickTime:%{public}" PRIu64 "ms,"
+                    "task:%{public}s, cnt:%{public}d",
+                    leftTimeMill, DEFAULT_TIMEOUT, now, queuedTask.nextTickTime,
+                    queuedTask.name.c_str(), overMaxCount);
+            }
+            return DEFAULT_TIMEOUT;
+        }
+        return leftTimeMill;
     }
     SetCurrentScene("thread DfxWatchdog: Current scenario is task name: %s\n", queuedTask.name.c_str());
     task = queuedTask;

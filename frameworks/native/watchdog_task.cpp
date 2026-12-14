@@ -56,6 +56,9 @@ constexpr int SAMPLE_STACK_MAX_COUNT = 10;
 constexpr int LEFT_TIME_EXIT_ALARM_SECONDS = 11;
 constexpr size_t INT32_MAX_DIGITS = 10;
 constexpr int32_t DECIAML = 10;
+static const std::set<std::string> EXEMPT_FROM_BLOCKED_CHECK = {
+    KICK_WATCHDOG_TASK
+};
 }
 
 int64_t WatchdogTask::curId = 0;
@@ -204,12 +207,12 @@ void WatchdogTask::Run(uint64_t now)
             " name:%{public}s",
             now, nextTickTime, now - nextTickTime, checkInterval, name.c_str());
     }
-    bool isExemptFromBlockedCheck = (name == KICK_WATCHDOG_TASK);
 #else
     constexpr int resetRatio = 2;
     uint64_t blockedThresholdMs = resetRatio * checkInterval;
     constexpr bool isExemptFromBlockedCheck = false;
 #endif
+    bool isExemptFromBlockedCheck = (name == KICK_WATCHDOG_TASK);
     if ((checkInterval != 0) && (now - nextTickTime > blockedThresholdMs) && !isExemptFromBlockedCheck) {
         XCOLLIE_LOGI("checker thread may be blocked, reset next tick time."
             "now:%{public}" PRIu64 " expect:%{public}" PRIu64 " interval:%{public}" PRIu64 " name:%{public}s",
