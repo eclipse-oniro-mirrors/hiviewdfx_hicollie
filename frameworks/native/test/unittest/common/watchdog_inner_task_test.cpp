@@ -142,5 +142,71 @@ HWTEST_F(WatchdogInnerTaskTest, WatchdogInnerTaskTest_FetchNextTask_001, TestSiz
     WatchdogTask task2("", taskFunc, delay, interval, isOneshot);
     ASSERT_EQ(WatchdogInner::GetInstance().FetchNextTask(now, task1), 60000);
 }
+
+/**
+ * @tc.name: WatchdogInner fetch next task cap protection;
+ * @tc.desc: Verify FetchNextTask caps leftTimeMill to DEFAULT_TIMEOUT when it exceeds max
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTaskTest, WatchdogInnerTaskTest_FetchNextTask_002, TestSize.Level1)
+{
+    WatchdogInner::GetInstance().isNeedStop_.store(false);
+    int taskResult = 0;
+    auto taskFunc = [&taskResult]() { taskResult = 1; };
+    const std::string name = "task_cap_test";
+    WatchdogTask task(name, taskFunc, 0, 0, true);
+    task.nextTickTime = 1000000; // 1000s in ms, well over DEFAULT_TIMEOUT(60000ms)
+    WatchdogInner::GetInstance().checkerQueue_.push(task);
+    ASSERT_TRUE(WatchdogInner::GetInstance().checkerQueue_.size() > 0);
+
+    uint64_t now = 0; // simulate clock_gettime failure returning 0
+    WatchdogTask outTask;
+    uint64_t ret = WatchdogInner::GetInstance().FetchNextTask(now, outTask);
+    ASSERT_EQ(ret, 60000); // DEFAULT_TIMEOUT cap
+
+    WatchdogInner::GetInstance().isNeedStop_.store(true);
+    WatchdogInner::GetInstance().FetchNextTask(now, outTask); // clear queue
+    WatchdogInner::GetInstance().isNeedStop_.store(false);
+}
+
+/**
+ * @tc.name: WatchdogInner fetch next task normal;
+ * @tc.desc: Verify FetchNextTask returns leftTimeMill when it is within DEFAULT_TIMEOUT
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTaskTest, WatchdogInnerTaskTest_FetchNextTask_003, TestSize.Level1)
+{
+    WatchdogInner::GetInstance().isNeedStop_.store(false);
+    int taskResult = 0;
+    auto taskFunc = [&taskResult]() { taskResult = 1; };
+    const std::string name = "task_normal_test";
+    WatchdogTask task(name, taskFunc, 0, 0, true);
+    uint64_t now = GetCurrentTickMillseconds();
+    task.nextTickTime = now + 1000; // 1s in the future
+    WatchdogInner::GetInstance().checkerQueue_.push(task);
+    ASSERT_TRUE(WatchdogInner::GetInstance().checkerQueue_.size() > 0);
+
+    WatchdogTask outTask;
+    uint64_t ret = WatchdogInner::GetInstance().FetchNextTask(now, outTask);
+    ASSERT_EQ(ret, 1000); // leftTimeMill = 1000ms, within DEFAULT_TIMEOUT
+
+    WatchdogInner::GetInstance().isNeedStop_.store(true);
+    WatchdogInner::GetInstance().FetchNextTask(now, outTask); // clear queue
+    WatchdogInner::GetInstance().isNeedStop_.store(false);
+}
+
+/**
+ * @tc.name: GetCurrentTickMillseconds normal operation;
+ * @tc.desc: Verify GetCurrentTickMillseconds returns non-zero monotonic values
+ * @tc.type: FUNC
+ */
+HWTEST_F(WatchdogInnerTaskTest, WatchdogInnerTaskTest_GetCurrentTickMillseconds_001, TestSize.Level1)
+{
+    uint64_t time1 = GetCurrentTickMillseconds();
+    ASSERT_GT(time1, 0);
+    uint64_t time2 = GetCurrentTickMillseconds();
+    ASSERT_GT(time2, 0);
+    ASSERT_GE(time2, time1); // monotonic
+}
 } // namespace HiviewDFX
 } // namespace OHOS

@@ -204,12 +204,11 @@ void WatchdogTask::Run(uint64_t now)
             " name:%{public}s",
             now, nextTickTime, now - nextTickTime, checkInterval, name.c_str());
     }
-    bool isExemptFromBlockedCheck = (name == KICK_WATCHDOG_TASK);
 #else
     constexpr int resetRatio = 2;
     uint64_t blockedThresholdMs = resetRatio * checkInterval;
-    constexpr bool isExemptFromBlockedCheck = false;
 #endif
+    bool isExemptFromBlockedCheck = (name == KICK_WATCHDOG_TASK);
     if ((checkInterval != 0) && (now - nextTickTime > blockedThresholdMs) && !isExemptFromBlockedCheck) {
         XCOLLIE_LOGI("checker thread may be blocked, reset next tick time."
             "now:%{public}" PRIu64 " expect:%{public}" PRIu64 " interval:%{public}" PRIu64 " name:%{public}s",
