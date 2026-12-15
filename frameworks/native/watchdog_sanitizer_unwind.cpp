@@ -33,7 +33,6 @@ constexpr size_t GWP_ASAN_MAX_DEPTH = 128;
 constexpr size_t ASYNC_LINK_LAYER = 1;
 constexpr size_t ASYNC_MAX_CONTENT = 16;
 constexpr int SANITIZER_UNWIND_REGISTER_NO_CALLBACK = -2;
-std::unique_ptr<OHOS::HiviewDFX::FpBacktrace> g_fpBacktraceOwner = nullptr;
 std::atomic<OHOS::HiviewDFX::FpBacktrace*> g_fpBacktrace{nullptr};
 std::atomic<StitchXsansAsyncFn> g_stitchXsansAsyncFn{nullptr};
 std::atomic<DfxXsanRegisterUnwinderFn> g_xsanRegisterUnwinder{nullptr};
@@ -70,11 +69,10 @@ size_t InitFpBacktraceAndStitch()
     static std::once_flag onceFlag;
     static size_t initResult = 0;
     std::call_once(onceFlag, [] {
-        g_fpBacktraceOwner = std::unique_ptr<OHOS::HiviewDFX::FpBacktrace>(
-            OHOS::HiviewDFX::FpBacktrace::CreateInstance(false));
-        if (g_fpBacktraceOwner != nullptr) {
+        OHOS::HiviewDFX::FpBacktrace* fpBacktrace = OHOS::HiviewDFX::FpBacktrace::CreateInstance(false);
+        if (fpBacktrace != nullptr) {
             LoadStitchFunc();
-            g_fpBacktrace.store(g_fpBacktraceOwner.get(), std::memory_order_release);
+            g_fpBacktrace.store(fpBacktrace, std::memory_order_release);
             initResult = 1;
         }
     });
