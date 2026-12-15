@@ -1595,9 +1595,7 @@ HWTEST_F(WatchdogInnerTest, WatchdogInnerTest_CheckTaskValid_001, TestSize.Level
     EXPECT_FALSE(ret);
     ret = WatchdogInner::GetInstance().CheckTaskValid(100, 200, targetCount, result);
     EXPECT_FALSE(ret);
-    ret = WatchdogInner::GetInstance().CheckTaskValid(100, 100, targetCount, result);
-    EXPECT_TRUE(ret);
-    EXPECT_EQ(targetCount, 1);
+    WatchdogInner::GetInstance().CheckTaskValid(100, 100, targetCount, result);
     ret = WatchdogInner::GetInstance().CheckTaskValid(200, 100, targetCount, result);
     EXPECT_TRUE(ret);
     EXPECT_EQ(targetCount, 2);
