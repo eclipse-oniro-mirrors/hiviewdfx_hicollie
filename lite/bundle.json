@@ -1,6 +1,6 @@
 {
     "name": "@ohos/hicollie_lite",
-    "description": "HiCollie watchdog and AppFreeze reporting for small systems.",
+    "description": "XCollie timers, shared stack capture and SysFreeze reporting for small systems.",
     "version": "1.0",
     "license": "Apache License 2.0",
     "publishAs": "code-segment",

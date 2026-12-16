@@ -15,174 +15,123 @@
 #include "fault_log_file_writer.h"
 
 #include <algorithm>
-#include <cerrno>
-#include <climits>
-#include <fcntl.h>
-#include <mutex>
-#include <sys/stat.h>
+#include <ctime>
 #include <unistd.h>
-#include <utility>
-#include "faultloggerd_client.h"
-#include "fault_log_file_return.h"
+#include "fault_log_fd.h"
+#include "hicollie_fault_reporter.h"
+#include "hicollie_lite_log.h"
+#include "small_log_format.h"
 
 namespace OHOS {
 namespace HiviewDFX {
+namespace Lite {
 namespace {
-constexpr uint64_t NANOSECONDS_PER_MILLISECOND = 1000000;
-constexpr size_t MAX_APPLICATION_REPORT_BYTES = 1024 * 1024;
+constexpr uint64_t NS_PER_MS = 1000000;
+constexpr uint64_t MS_PER_SEC = 1000;
+constexpr size_t MAX_REPORT_BYTES = 1024 * 1024;
 constexpr uint64_t MAX_TIMESTAMP_MS = 9999999999999ULL;
 
-size_t ReportSizeLimit(int32_t type)
+std::string SingleLine(std::string text)
 {
-    switch (type) {
-        case APP_FREEZE:
-        case JS_CRASH:
-            return MAX_APPLICATION_REPORT_BYTES;
-        default:
-            return 0;
-    }
-}
-
-bool GuardDescriptor(int fd)
-{
-    struct stat info {};
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size != 0) {
-        return false;
-    }
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
-        return false;
-    }
-    return lseek(fd, 0, SEEK_CUR) == 0;
-}
-
-bool WriteContent(int fd, const std::string &content)
-{
-    size_t offset = 0;
-    while (offset < content.size()) {
-        const ssize_t count = write(fd, content.data() + offset, content.size() - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
+    for (auto &ch : text) {
+        if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) {
+            ch = ' ';
         }
-        if (count <= 0) {
-            return false;
-        }
-        offset += static_cast<size_t>(count);
     }
-    return true;
+    return text;
 }
 
-bool SyncDescriptor(int fd)
+std::string ProcessName()
 {
-    int syncRet = 0;
-    do {
-        syncRet = fsync(fd);
-    } while (syncRet != 0 && errno == EINTR);
-    return syncRet == 0;
+    int error = 0;
+    std::string name = SmallDiagnostics::ReadBounded("/proc/self/comm", MAX_PROCESS_NAME_BYTES, error);
+    if (!name.empty() && name.back() == '\n') {
+        name.pop_back();
+    }
+    return name.empty() ? "UNKNOWN" : SingleLine(name);
 }
 
-bool WriteAllAndClose(int fd, const std::string &content)
+std::string Timestamp(uint64_t timeMs)
 {
-    const bool guarded = GuardDescriptor(fd);
-    const bool written = guarded && WriteContent(fd, content);
-    if (written) {
-        (void)SyncDescriptor(fd); // Best-effort durability: the close below still commits the write.
+    const time_t seconds = static_cast<time_t>(timeMs / MS_PER_SEC);
+    struct tm calendar {};
+    char date[32]{};
+    if (localtime_r(&seconds, &calendar) == nullptr ||
+        strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &calendar) == 0) {
+        return std::to_string(timeMs);
     }
-    (void)close(fd);
-    return written;
+    const std::string millis = std::to_string(MS_PER_SEC + timeMs % MS_PER_SEC);
+    return std::string(date) + "." + millis.substr(1);
 }
 
-FaultLogFileResult WritePart(FaultLogFileState &state, const std::string &content, int32_t partKind, bool &written,
-                             std::string &path)
+std::string FormatReport(const HiCollieFaultReportInput &input, const HiCollieProcessStack &stack,
+                         const std::string &process, const std::string &reason, const std::string &message)
 {
-    if (written) {
-        return path.empty() ? FaultLogFileResult::FAILED : FaultLogFileResult::COMPLETE;
+    std::string report = SmallDiagnostics::LogPreamble();
+    report += "Timestamp:" + Timestamp(input.reportedRealtimeNs / NS_PER_MS) +
+              "\nModule name:" + process + "\nProcess name:" + process +
+              "\nPid:" + std::to_string(input.pid) + "\nUid:" + std::to_string(input.uid) +
+              "\nReason:" + reason + "\n" + message + "\n";
+    const auto peers = HiCollieFaultReporter::BinderPeerReport(stack.binderPeers);
+    if (!peers.empty()) {
+        report += "Binder transaction info:\n" + peers;
     }
-    path.clear();
-    FaultLoggerdRequest request = state.request;
-    request.minidump = partKind;
-    const int descriptor = RequestFileDescriptorEx(&request);
-    if (descriptor < 0) {
-        return FaultLogFileResult::FAILED;
+    if (!stack.text.empty()) {
+        report += "Process stacktrace:\n" + stack.text + "\n";
     }
-    std::string createdPath;
-    if (!ResolveFaultLogFdPath(descriptor, createdPath)) {
-        (void)close(descriptor);
-        return FaultLogFileResult::FAILED;
-    }
-    if (!WriteAllAndClose(descriptor, content)) {
-        return FaultLogFileResult::FAILED;
-    }
-    written = true;
-    path = std::move(createdPath);
-    return FaultLogFileResult::COMPLETE;
+    report += "Capture status: source=LOCAL_DUMP_CATCH, result=" + std::to_string(stack.status) +
+              ", completeness=" + (stack.complete ? "COMPLETE" : "PARTIAL") +
+              ", beginNs=" + std::to_string(stack.beginNs) + ", endNs=" + std::to_string(stack.endNs) + "\n";
+    return report;
 }
 } // namespace
 
-bool FaultLogFileWriter::Initialize(
-    FaultLogFileState &state, int32_t type, pid_t pid, uint32_t tid, uint64_t realtimeNs)
+void WriteSysFreeze(const SysFreezeTimeout &timeout)
 {
-    if (state.initialized || pid <= 0 || tid > INT_MAX || realtimeNs == 0 || (type != APP_FREEZE && type != JS_CRASH)) {
-        return false;
+    HiCollieFaultReportInput input;
+    input.pid = getpid();
+    input.uid = getuid();
+    if (!IsSysFreezeService(input.uid) || geteuid() != input.uid || timeout.tid <= 0 ||
+        timeout.observedNs == 0 || timeout.realtimeNs < NS_PER_MS || timeout.name.empty()) {
+        HicollieLiteLogInfo("SYS_FREEZE %{public}s", "invalid service or timeout");
+        return;
     }
-    // TempFileManager's existing names resolve to milliseconds and omit tid.
-    // Assign a unique millisecond slot once, including simultaneous transitions
-    // and a backwards wall clock. The report retains the original capture time.
-    static std::mutex timestampMutex;
-    static uint64_t lastTimestamp = 0;
-    uint64_t timestamp = realtimeNs / NANOSECONDS_PER_MILLISECOND;
-    {
-        std::lock_guard<std::mutex> lock(timestampMutex);
-        timestamp = std::max(timestamp, lastTimestamp + 1);
-        if (timestamp > MAX_TIMESTAMP_MS) {
-            return false;
-        }
-        lastTimestamp = timestamp;
+    // The only caller is the per-process report worker. Keep filenames distinct
+    // when several timers expire in the same millisecond, even on clock rollback.
+    static uint64_t lastMs = 0;
+    const uint64_t timeMs = std::max(timeout.realtimeNs / NS_PER_MS, lastMs + 1);
+    if (timeMs > MAX_TIMESTAMP_MS) {
+        HicollieLiteLogInfo("SYS_FREEZE %{public}s", "invalid timestamp");
+        return;
     }
-    state.request.type = type;
-    state.request.pid = pid;
-    state.request.tid = static_cast<int32_t>(tid);
-    state.request.time = timestamp;
-    state.initialized = true;
-    return true;
+    lastMs = timeMs;
+    input.requestId = timeMs;
+    input.tid = static_cast<uint32_t>(timeout.tid);
+    input.observedMonotonicNs = timeout.observedNs;
+    input.reportedRealtimeNs = timeMs * NS_PER_MS;
+    const auto name = SingleLine(timeout.name);
+    name.copy(input.name.data(), input.name.size() - 1);
+    const auto process = ProcessName();
+    const auto reason = "SERVICE_TIMEOUT, XCollie " + name;
+    const auto message = "XCollie timeout: " + std::to_string(timeout.seconds) +
+                         "s, tid=" + std::to_string(input.tid);
+    const auto stack = HiCollieFaultReporter::CaptureProcessAndBinder(input);
+    const auto report = FormatReport(input, stack, process, reason, message);
+    FaultLoggerdRequest request{};
+    request.type = SYS_FREEZE;
+    request.pid = input.pid;
+    request.tid = timeout.tid;
+    request.time = timeMs;
+    std::string path;
+    if (report.size() > MAX_REPORT_BYTES || !FaultLogFd::Persist(request, report, path)) {
+        HicollieLiteLogInfo("SYS_FREEZE %{public}s", "failed to persist report");
+        return;
+    }
+    HicollieLiteLogInfo("FREEZE_FINAL category=sysfreeze log_path=%{public}s", path.c_str());
+#ifdef HICOLLIE_SYSFREEZE_HISYSEVENT_ENABLE
+    SendSysFreeze(process, reason, message, timeMs, path);
+#endif
 }
-
-FaultLogFileResult FaultLogFileWriter::Write(FaultLogFileState &state, const std::string &report)
-{
-    if (!state.initialized || state.failed || report.empty() || report.size() > ReportSizeLimit(state.request.type)) {
-        state.failed = true;
-        state.logPath.clear();
-        return FaultLogFileResult::FAILED;
-    }
-    auto result = WritePart(state, report, FAULTLOG_FILE_REPORT, state.reportWritten, state.logPath);
-    if (result != FaultLogFileResult::COMPLETE) {
-        state.failed = true;
-        state.logPath.clear();
-    }
-    return result;
-}
-
-FaultLogFileResult FaultLogFileWriter::WriteWithHalf(FaultLogFileState &state, const std::string &report,
-                                                     const std::string &half)
-{
-    if (!state.initialized || state.failed || report.empty() || half.empty() || state.request.pid <= 0 ||
-        state.request.tid < 0 || state.request.time == 0 || state.request.minidump != 0 ||
-        state.request.type != APP_FREEZE || report.size() > ReportSizeLimit(state.request.type) ||
-        half.size() > ReportSizeLimit(state.request.type)) {
-        state.failed = true;
-        state.logPath.clear();
-        state.halfPath.clear();
-        return FaultLogFileResult::FAILED;
-    }
-    auto result = WritePart(state, half, FAULTLOG_FILE_HALF_STACK, state.halfWritten, state.halfPath);
-    if (result == FaultLogFileResult::COMPLETE) {
-        result = Write(state, report);
-    }
-    if (result != FaultLogFileResult::COMPLETE) {
-        state.failed = true;
-        state.logPath.clear();
-        state.halfPath.clear();
-    }
-    return result;
-}
+} // end of namespace Lite
 } // end of namespace HiviewDFX
 } // end of namespace OHOS

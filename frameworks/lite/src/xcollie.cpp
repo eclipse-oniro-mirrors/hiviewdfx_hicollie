@@ -25,6 +25,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <utility>
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+#include "fault_log_file_return.h"
+#include "fault_log_file_writer.h"
+#include "hicollie_lite_log.h"
+#include "small_diagnostics.h"
+#endif
 
 #ifndef SMALL_DIAGNOSTICS_HICOLLIE_TIMER_CAPACITY
 #define SMALL_DIAGNOSTICS_HICOLLIE_TIMER_CAPACITY 128
@@ -45,6 +51,10 @@ struct TimerSlot {
     Clock::time_point deadline{};
     XCollieCallback callback;
     void *arg = nullptr;
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    Lite::SysFreezeTimeout timeout;
+    TimerSlot *next = nullptr;
+#endif
 };
 
 struct TimerRuntime;
@@ -56,7 +66,14 @@ struct TimerRuntime {
     pthread_t worker{};
     bool started = false;
     bool stopping = false;
-    int nextId = 1;
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    // Reuse the claimed slots as a FIFO. No extra task pool, no I/O on the timer thread.
+    std::condition_variable reportsReady;
+    pthread_t reporter{};
+    bool reporting = false;
+    TimerSlot *head = nullptr;
+    TimerSlot *tail = nullptr;
+#endif
     std::atomic<pid_t> ownerPid{0};
     std::array<TimerSlot, TIMER_CAPACITY> slots{};
 
@@ -74,6 +91,9 @@ struct TimerRuntime {
             }
             stopping = true;
             cv.notify_all();
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+            reportsReady.notify_all();
+#endif
             target = worker;
             started = false;
             if (!pthread_equal(target, pthread_self())) {
@@ -85,6 +105,11 @@ struct TimerRuntime {
         if (joinWorker) {
             pthread_join(target, nullptr);
         }
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+        if (reporting) {
+            pthread_join(reporter, nullptr);
+        }
+#endif
     }
 };
 
@@ -108,23 +133,30 @@ struct RuntimeCell {
     };
 };
 
-TimerRuntime &Runtime()
+std::array<RuntimeCell, RUNTIME_CELL_COUNT> &RuntimeCells()
 {
     static std::array<RuntimeCell, RUNTIME_CELL_COUNT> cells{};
+    return cells;
+}
+
+TimerRuntime *Runtime()
+{
+    auto &cells = RuntimeCells();
     const pid_t pid = getpid();
     for (auto &cell : cells) {
         if (cell.rt.ownerPid.load(std::memory_order_acquire) == pid) {
-            return cell.rt;
+            return &cell.rt;
         }
     }
     for (auto &cell : cells) {
         pid_t expected = 0;
         if (cell.rt.ownerPid.compare_exchange_strong(expected, pid, std::memory_order_acq_rel) ||
             expected == pid) {
-            return cell.rt;
+            return &cell.rt;
         }
     }
-    return cells[RUNTIME_CELL_COUNT - 1].rt;
+    // Never acquire a lock inherited from a different process.
+    return nullptr;
 }
 
 void ClearSlotLocked(TimerSlot &slot)
@@ -138,9 +170,11 @@ void ClearSlotLocked(TimerSlot &slot)
 
 int AllocateIdLocked(TimerRuntime &rt)
 {
+    // Inherit the ID cursor but not live slots across fork. Only one runtime per process owns it.
+    static int nextId = 1;
     for (size_t tries = 0; tries <= TIMER_CAPACITY; ++tries) {
-        const int candidate = rt.nextId;
-        rt.nextId = (rt.nextId == INT_MAX) ? 1 : (rt.nextId + 1);
+        const int candidate = nextId;
+        nextId = (nextId == INT_MAX) ? 1 : (nextId + 1);
         const bool inUse = std::any_of(rt.slots.begin(), rt.slots.end(),
             [candidate](const TimerSlot &slot) { return slot.active && slot.id == candidate; });
         if (!inUse) {
@@ -203,15 +237,79 @@ bool WaitForDueSlot(TimerRuntime *rt, TimerSlot *&taken, void *&firedArg)
     return false;
 }
 
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+void *ReportLoop(void *arg)
+{
+    auto *rt = static_cast<TimerRuntime *>(arg);
+    for (;;) {
+        Lite::SysFreezeTimeout timeout;
+        {
+            std::unique_lock<std::mutex> lock(rt->mutex);
+            rt->reportsReady.wait(lock, [rt] { return rt->stopping || rt->head != nullptr; });
+            if (rt->head == nullptr) {
+                return nullptr;
+            }
+            auto *slot = rt->head;
+            rt->head = slot->next;
+            if (rt->head == nullptr) {
+                rt->tail = nullptr;
+            }
+            slot->next = nullptr;
+            timeout = std::move(slot->timeout);
+            slot->busy = false;
+        }
+        Lite::WriteSysFreeze(timeout);
+    }
+}
+
+bool QueueTimeoutLocked(TimerRuntime &rt, TimerSlot &slot)
+{
+    if (!rt.reporting) {
+        if (pthread_create(&rt.reporter, nullptr, ReportLoop, &rt) != 0) {
+            slot.busy = false;
+            return false;
+        }
+        rt.reporting = true;
+    }
+    if (rt.tail != nullptr) {
+        rt.tail->next = &slot;
+    } else {
+        rt.head = &slot;
+    }
+    rt.tail = &slot;
+    rt.reportsReady.notify_one();
+    return true;
+}
+#endif
+
 void FireSlot(TimerRuntime *rt, TimerSlot *taken, void *firedArg)
 {
-    // Extract, release the slot, invoke, and destroy the callback strictly outside the mutex.
     XCollieCallback firedCb = std::move(taken->callback);
     taken->callback = nullptr;
-    {
-        std::lock_guard<std::mutex> reclaimLock(rt->mutex);
-        taken->busy = false;
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    bool reportFailed = false;
+    const bool log = taken->timeout.seconds != 0;
+    if (log) {
+        taken->timeout.observedNs = SmallDiagnostics::ClockNs(CLOCK_MONOTONIC);
+        taken->timeout.realtimeNs = SmallDiagnostics::ClockNs(CLOCK_REALTIME);
     }
+#endif
+    {
+        std::lock_guard<std::mutex> lock(rt->mutex);
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+        if (log && !rt->stopping) {
+            reportFailed = !QueueTimeoutLocked(*rt, *taken);
+        } else
+#endif
+        {
+            taken->busy = false;
+        }
+    }
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    if (reportFailed) {
+        HicollieLiteLogInfo("SYS_FREEZE %{public}s", "report worker unavailable");
+    }
+#endif
     if (firedCb) {
         firedCb(firedArg);
     }
@@ -227,12 +325,25 @@ void WorkerLoop(TimerRuntime *rt)
 }
 } // namespace
 
-XCollie::XCollie() = default;
+XCollie::XCollie()
+{
+    // Clients can cancel during static teardown. Construct storage before
+    // those clients, but claim a PID and start a worker only on first use.
+    (void)RuntimeCells();
+}
+
 XCollie::~XCollie() = default;
 
 int XCollie::SetTimer(const std::string &name, unsigned int timeout, XCollieCallback func, void *arg, unsigned int flag)
 {
-    if (flag != XCOLLIE_FLAG_NOOP || name.empty() || timeout == 0) {
+    bool supported = flag == XCOLLIE_FLAG_NOOP;
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    if (flag == XCOLLIE_FLAG_LOG) {
+        const uid_t uid = getuid();
+        supported = IsSysFreezeService(uid) && geteuid() == uid;
+    }
+#endif
+    if (!supported || name.empty() || timeout == 0) {
         return INVALID_ID;
     }
     const auto now = Clock::now();
@@ -240,24 +351,40 @@ int XCollie::SetTimer(const std::string &name, unsigned int timeout, XCollieCall
     if (timeoutSec > std::chrono::duration_cast<std::chrono::seconds>(Clock::time_point::max() - now)) {
         return 0;
     }
-    auto &rt = Runtime();
-    XCollieCallback callback = std::move(func);
-    std::lock_guard<std::mutex> lock(rt.mutex);
-    TimerSlot *slot = rt.stopping ? nullptr : FindFreeSlot(rt);
-    if (slot == nullptr) {
+    auto *rt = Runtime();
+    if (rt == nullptr) {
         return 0;
     }
-    const int returnId = AllocateIdLocked(rt);
-    if (returnId <= 0 || !EnsureWorker(rt)) {
+    std::unique_lock<std::mutex> lock(rt->mutex);
+    TimerSlot *slot = rt->stopping ? nullptr : FindFreeSlot(*rt);
+    if (slot == nullptr || !EnsureWorker(*rt)) {
         return 0;
     }
+    const int id = AllocateIdLocked(*rt);
+    if (id <= 0) {
+        return 0;
+    }
+    // libc++ may copy/destroy inline std::function targets even on move.
+    // Reserve the slot first so that their reentrant calls never hold this mutex.
+    slot->busy = true;
+    lock.unlock();
+    slot->callback = std::move(func);
+#ifdef HICOLLIE_LITE_SYSFREEZE_ENABLE
+    slot->timeout.seconds = flag == XCOLLIE_FLAG_LOG ? timeout : 0;
+    if (flag == XCOLLIE_FLAG_LOG) {
+        constexpr size_t MAX_NAME = 63;
+        slot->timeout.name.assign(name, 0, MAX_NAME);
+        slot->timeout.tid = gettid();
+    }
+#endif
+    lock.lock();
+    slot->busy = false;
     slot->active = true;
-    slot->id = returnId;
+    slot->id = id;
     slot->deadline = now + timeoutSec;
     slot->arg = arg;
-    slot->callback = std::move(callback);
-    rt.cv.notify_one();
-    return returnId;
+    rt->cv.notify_one();
+    return id;
 }
 
 void XCollie::CancelTimer(int id)
@@ -265,23 +392,26 @@ void XCollie::CancelTimer(int id)
     if (id <= 0) {
         return;
     }
-    auto &rt = Runtime();
+    auto *rt = Runtime();
+    if (rt == nullptr) {
+        return;
+    }
     TimerSlot *taken = nullptr;
     {
-        std::lock_guard<std::mutex> lock(rt.mutex);
-        if (rt.stopping) {
+        std::lock_guard<std::mutex> lock(rt->mutex);
+        if (rt->stopping) {
             return;
         }
-        const auto target = std::find_if(rt.slots.begin(), rt.slots.end(),
+        const auto target = std::find_if(rt->slots.begin(), rt->slots.end(),
             [id](const TimerSlot &slot) { return slot.active && slot.id == id; });
-        if (target != rt.slots.end()) {
+        if (target != rt->slots.end()) {
             ClearSlotLocked(*target);
             taken = &(*target);
         }
     }
     if (taken != nullptr) {
         taken->callback = nullptr;
-        std::lock_guard<std::mutex> lock(rt.mutex);
+        std::lock_guard<std::mutex> lock(rt->mutex);
         taken->busy = false;
     }
 }

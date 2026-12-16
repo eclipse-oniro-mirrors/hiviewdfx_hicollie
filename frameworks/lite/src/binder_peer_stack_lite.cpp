@@ -14,6 +14,7 @@
  */
 #include "hicollie_fault_reporter.h"
 #include "binder_peer_stack_lite_internal.h"
+#include "fault_log_file_return.h"
 #include "small_diagnostics.h"
 #include <unistd.h>
 namespace OHOS {
@@ -22,7 +23,6 @@ namespace Lite {
 namespace {
 #ifdef HICOLLIE_FAULT_BINDER_PEER_CAPTURE_ENABLE
 constexpr uint64_t CAPTURE_BUDGET_NS = 3000000000ULL;
-constexpr uid_t FAULTLOGGERD_UID = 7;
 std::string ProcPath(pid_t pid, const char *suffix)
 {
     return "/proc/" + std::to_string(pid) + suffix;
@@ -142,7 +142,8 @@ HiCollieBinderPeerCollection HiCollieFaultReporter::ReadBinderPeerSnapshot(const
     HiCollieBinderPeerCollection peers;
 #ifdef HICOLLIE_FAULT_BINDER_PEER_CAPTURE_ENABLE
     // Only the existing authorized service owns the node. Applications cannot read it or choose a peer PID.
-    if (getuid() != FAULTLOGGERD_UID || geteuid() != FAULTLOGGERD_UID) {
+    const uid_t uid = getuid();
+    if (!IsSmallFaultLogBroker(uid) || geteuid() != uid) {
         peers.status = -EACCES;
         return peers;
     }

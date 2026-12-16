@@ -12,13 +12,13 @@
 # limitations under the License.
 
 declare_args() {
-  # Standalone fixed-pool XCollie timer (decoupled from fault reporter and log file return).
+  # Standalone NOOP timer. LOG is enabled only with process capture.
   hicollie_lite_timer_enable = false
 
   # Core process kernel hungtask heartbeat.
   hicollie_lite_kernel_heartbeat_enable = false
 
-  # Fault reporter and fault log writer libraries for Linux Small freeze reporting.
+  # Shared process and Binder collection for Linux Small.
   hicollie_lite_fault_reporter_enable = false
 
   # Binder synchronous peer capture inside hicollie_lite_fault_reporter.
@@ -27,10 +27,15 @@ declare_args() {
   # Native process stack capture via libdfx_dumpcatcher inside hicollie_lite_fault_reporter.
   hicollie_lite_process_capture_enable = false
 
-  # HiSysEvent delivery for hicollie_lite_fault_reporter and fault_report_writer.
+  # HiSysEvent delivery for SYS_FREEZE only.
   hicollie_lite_hisysevent_enable = false
 }
 
 hicollie_lite_timer_pool_capacity = 128
 hicollie_lite_kernel_heartbeat_timeout_sec = 72
 hicollie_lite_kernel_heartbeat_kick_sec = 30
+
+# Derived locally. Capture-only consumers do not bring in the timer or SysFreeze writer.
+hicollie_lite_sysfreeze_enabled =
+    ohos_kernel_type == "linux" && hicollie_lite_timer_enable &&
+    hicollie_lite_fault_reporter_enable && hicollie_lite_process_capture_enable
