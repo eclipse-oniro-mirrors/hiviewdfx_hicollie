@@ -39,21 +39,7 @@ inline bool GuardDescriptor(int fd)
     return lseek(fd, 0, SEEK_CUR) == 0;
 }
 
-inline bool WriteContent(int fd, const std::string &content)
-{
-    size_t offset = 0;
-    while (offset < content.size()) {
-        const ssize_t count = write(fd, content.data() + offset, content.size() - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            return false;
-        }
-        offset += static_cast<size_t>(count);
-    }
-    return true;
-}
+bool WriteContent(int fd, const std::string &content);
 
 inline bool SyncDescriptor(int fd)
 {
@@ -66,23 +52,7 @@ inline bool SyncDescriptor(int fd)
 
 // Only a fully persisted file may be referenced by an event. The caller
 // owns the request, body, format and event; faultloggerd owns the path.
-inline bool Persist(FaultLoggerdRequest request, const std::string &content, std::string &path)
-{
-    path.clear();
-    const int fd = RequestFileDescriptorEx(&request);
-    if (fd < 0) {
-        return false;
-    }
-    std::string resolved;
-    const bool written = GuardDescriptor(fd) && ResolveFaultLogFdPath(fd, resolved) &&
-        WriteContent(fd, content) && SyncDescriptor(fd);
-    const int closed = close(fd); // Even on EINTR the descriptor must not be retried.
-    if (!written || closed != 0) {
-        return false;
-    }
-    path = std::move(resolved);
-    return true;
-}
+bool Persist(FaultLoggerdRequest request, const std::string &content, std::string &path);
 } // end of namespace FaultLogFd
 } // end of namespace Lite
 } // end of namespace HiviewDFX

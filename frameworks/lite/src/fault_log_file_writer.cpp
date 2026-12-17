@@ -132,6 +132,42 @@ void WriteSysFreeze(const SysFreezeTimeout &timeout)
     SendSysFreeze(process, reason, message, timeMs, path);
 #endif
 }
+
+namespace FaultLogFd {
+bool WriteContent(int fd, const std::string &content)
+{
+    size_t offset = 0;
+    while (offset < content.size()) {
+        const ssize_t count = write(fd, content.data() + offset, content.size() - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            return false;
+        }
+        offset += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+bool Persist(FaultLoggerdRequest request, const std::string &content, std::string &path)
+{
+    path.clear();
+    const int fd = RequestFileDescriptorEx(&request);
+    if (fd < 0) {
+        return false;
+    }
+    std::string resolved;
+    const bool written = GuardDescriptor(fd) && ResolveFaultLogFdPath(fd, resolved) &&
+        WriteContent(fd, content) && SyncDescriptor(fd);
+    const int closed = close(fd); // Even on EINTR the descriptor must not be retried.
+    if (!written || closed != 0) {
+        return false;
+    }
+    path = std::move(resolved);
+    return true;
+}
+} // end of namespace FaultLogFd
 } // end of namespace Lite
 } // end of namespace HiviewDFX
 } // end of namespace OHOS

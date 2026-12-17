@@ -65,7 +65,7 @@ void SendSysFreeze(const std::string &process, const std::string &reason, const 
     const int status = HiSysEvent_Write(__FUNCTION__, __LINE__, "RELIABILITY", "SYS_FREEZE",
                                         HISYSEVENT_FAULT, params, sizeof(params) / sizeof(params[0]));
     HicollieLiteLogInfo("SMALL_FAULT_EVENT_SEND name=SYS_FREEZE attempts=1 status=%{public}d LOG_PATH=%{public}s",
-                       status, path.c_str());
+                        status, path.c_str());
 }
 } // end of namespace Lite
 } // end of namespace HiviewDFX
