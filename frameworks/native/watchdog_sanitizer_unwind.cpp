@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "fp_backtrace.h"
 #include "xcollie_utils.h"
@@ -64,6 +65,16 @@ void LoadStitchFunc()
     g_stitchXsansAsyncFn.store(stitchXsansAsync, std::memory_order_release);
 }
 
+bool HasAsyncStack()
+{
+    static GetSubmitterStackIdFn getSubmitterStackId = reinterpret_cast<GetSubmitterStackIdFn>(
+        dlsym(RTLD_DEFAULT, "DfxGetSubmitterStackId"));
+    if (getSubmitterStackId == nullptr) {
+        return false;
+    }
+    return getSubmitterStackId() != 0;
+}
+
 size_t InitFpBacktraceAndStitch()
 {
     static std::once_flag onceFlag;
@@ -79,6 +90,7 @@ size_t InitFpBacktraceAndStitch()
     return initResult;
 }
 
+__attribute__((no_sanitize("hwaddress")))
 size_t GetGwpAsanFpFrames(void* frames, size_t capacity, size_t numFrames, size_t currentFrameAddr)
 {
     if (frames == nullptr || capacity == 0) {
@@ -88,15 +100,12 @@ size_t GetGwpAsanFpFrames(void* frames, size_t capacity, size_t numFrames, size_
     if (fpBacktrace == nullptr) {
         return 0;
     }
-    uint32_t requestCount = (capacity > ASYNC_LINK_LAYER + ASYNC_MAX_CONTENT) ?
-        static_cast<uint32_t>(capacity - ASYNC_LINK_LAYER - ASYNC_MAX_CONTENT) : 0;
-    if (requestCount > GWP_ASAN_MAX_DEPTH) {
-        requestCount = GWP_ASAN_MAX_DEPTH;
-    }
-    void* pcArray[GWP_ASAN_MAX_DEPTH] = {nullptr};
+    size_t reserved = HasAsyncStack() ? (ASYNC_LINK_LAYER + ASYNC_MAX_CONTENT) : 0;
+    uint32_t requestCount = (capacity > reserved) ? static_cast<uint32_t>(capacity - reserved) : 0;
+    std::vector<void*> pcArray(requestCount, nullptr);
     void* frameAddr = (currentFrameAddr == 0) ? __builtin_frame_address(0) :
         reinterpret_cast<void*>(currentFrameAddr);
-    uint32_t syncCount = fpBacktrace->BacktraceFromFp(frameAddr, pcArray, requestCount, true);
+    uint32_t syncCount = fpBacktrace->BacktraceFromFp(frameAddr, pcArray.data(), requestCount, true);
     size_t* gwpFrames = static_cast<size_t*>(frames);
     for (size_t i = 0; i < syncCount && numFrames < capacity; ++i) {
         gwpFrames[numFrames] = reinterpret_cast<size_t>(pcArray[i]);
@@ -156,7 +165,8 @@ void InitGwpAsanUnwinderIfNeed(const std::string& bundleName)
     });
 }
 
-__attribute__((no_sanitize("hwaddress"))) bool FpXsanFuncPtr(void* fp, void** buffer, int maxDepth, int* realDepth)
+__attribute__((no_sanitize("hwaddress")))
+bool FpXsanFuncPtr(void* fp, void** buffer, int maxDepth, int* realDepth)
 {
     if (buffer == nullptr || maxDepth <= 0 || realDepth == nullptr) {
         return false;
@@ -179,7 +189,8 @@ __attribute__((no_sanitize("hwaddress"))) bool FpXsanFuncPtr(void* fp, void** bu
     return numFrames > 0;
 }
 
-__attribute__((no_sanitize("hwaddress"))) bool DwarfXsanFuncPtr(void** buffer, int maxDepth, int* realDepth)
+__attribute__((no_sanitize("hwaddress")))
+bool DwarfXsanFuncPtr(void** buffer, int maxDepth, int* realDepth)
 {
     if (buffer == nullptr || maxDepth <= 0 || realDepth == nullptr) {
         return false;
@@ -234,6 +245,7 @@ extern "C" int RegisterXsansUnwindCallbacks(DfxXsanRegisterUnwinderFn registerUn
     callbacks.abiVersion = GWP_ASAN_UNWIND_ABI_VERSION;
     callbacks.fp_unwind = FpXsanFuncPtr;
     callbacks.dwarf_unwind = DwarfXsanFuncPtr;
+    g_xsanRegisterUnwinder.store(xsanRegisterUnwinder, std::memory_order_release);
     int ret = xsanRegisterUnwinder(&callbacks);
     if (ret != OHOS::HiviewDFX::SANITIZER_UNWIND_REGISTER_OK) {
         // Registration failed, so no callback was installed and it is safe to log.

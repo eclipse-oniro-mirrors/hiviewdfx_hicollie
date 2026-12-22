@@ -31,6 +31,7 @@ bool FpXsanFuncPtr(void* fp, void** buffer, int maxDepth, int* realDepth);
 bool DwarfXsanFuncPtr(void** buffer, int maxDepth, int* realDepth);
 size_t GwpAsanUnwindImpl(size_t* frameBuf, size_t numFrames, size_t maxRecordStack,
     size_t currentFrameAddr, size_t stackStart, size_t stackEnd);
+bool HasAsyncStack();
 } // namespace HiviewDFX
 } // namespace OHOS
 
@@ -355,7 +356,7 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest017, TestSize.L
 
 /**
  * @tc.name: WatchdogSanitizerUnwindTest018
- * @tc.desc: GwpAsanUnwindImpl yields no new frames when the capacity leaves no room
+ * @tc.desc: GwpAsanUnwindImpl reserves capacity for the async stack only when it is present
  * @tc.type: FUNC
  */
 HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest018, TestSize.Level2)
@@ -364,13 +365,21 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest018, TestSize.L
     size_t frames[FRAME_CAPACITY] = {0};
     int stackProbe = 0;
     size_t stackStart = reinterpret_cast<size_t>(&stackProbe);
-    // max_record_stack <= LINK_LAYER + ASYNC_MAX_CONTENT leaves a zero request count.
-    EXPECT_EQ(GwpAsanUnwindImpl(frames, 0, 16, 0, stackStart, stackStart + STACK_RANGE), 0U);
+    constexpr size_t requestCapacity = 16;
+    size_t result = GwpAsanUnwindImpl(
+        frames, 0, requestCapacity, 0, stackStart, stackStart + STACK_RANGE);
+    // The capacity is never exceeded, whatever the async stack availability is.
+    EXPECT_LE(result, requestCapacity);
+    if (!HasAsyncStack()) {
+        // Nothing is reserved for the async stack, so the full capacity is usable
+        // for synchronous frames.
+        EXPECT_GT(result, 0U);
+    }
 }
 
 /**
  * @tc.name: WatchdogSanitizerUnwindTest019
- * @tc.desc: GwpAsanUnwindImpl clamps the request depth to the max depth limit
+ * @tc.desc: GwpAsanUnwindImpl honors the caller supplied capacity without a fixed depth clamp
  * @tc.type: FUNC
  */
 HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest019, TestSize.Level2)
@@ -382,7 +391,9 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest019, TestSize.L
     size_t stackStart = reinterpret_cast<size_t>(&stackProbe);
     size_t result = GwpAsanUnwindImpl(frames, 0, largeCapacity, 0, stackStart, stackStart + STACK_RANGE);
     EXPECT_GT(result, 0U);
-    EXPECT_LE(result, 128U);
+    // The capacity is not capped at a fixed 128 anymore; it is only bounded by
+    // the caller supplied max_record_stack.
+    EXPECT_LE(result, largeCapacity);
     EXPECT_NE(frames[0], 0U);
 }
 
