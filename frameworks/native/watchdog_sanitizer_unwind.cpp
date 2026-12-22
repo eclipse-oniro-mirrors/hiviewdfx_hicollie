@@ -90,7 +90,6 @@ size_t InitFpBacktraceAndStitch()
     return initResult;
 }
 
-__attribute__((no_sanitize("hwaddress")))
 size_t GetGwpAsanFpFrames(void* frames, size_t capacity, size_t numFrames, size_t currentFrameAddr)
 {
     if (frames == nullptr || capacity == 0) {
@@ -165,7 +164,6 @@ void InitGwpAsanUnwinderIfNeed(const std::string& bundleName)
     });
 }
 
-__attribute__((no_sanitize("hwaddress")))
 bool FpXsanFuncPtr(void* fp, void** buffer, int maxDepth, int* realDepth)
 {
     if (buffer == nullptr || maxDepth <= 0 || realDepth == nullptr) {
@@ -189,7 +187,6 @@ bool FpXsanFuncPtr(void* fp, void** buffer, int maxDepth, int* realDepth)
     return numFrames > 0;
 }
 
-__attribute__((no_sanitize("hwaddress")))
 bool DwarfXsanFuncPtr(void** buffer, int maxDepth, int* realDepth)
 {
     if (buffer == nullptr || maxDepth <= 0 || realDepth == nullptr) {
