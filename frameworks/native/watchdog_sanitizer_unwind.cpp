@@ -21,7 +21,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <vector>
 
 #include "fp_backtrace.h"
 #include "xcollie_utils.h"
@@ -30,7 +29,6 @@ namespace OHOS {
 namespace HiviewDFX {
 namespace {
 constexpr int GWP_ASAN_UNWIND_ABI_VERSION = 1;
-constexpr size_t GWP_ASAN_MAX_DEPTH = 128;
 constexpr size_t ASYNC_LINK_LAYER = 1;
 constexpr size_t ASYNC_MAX_CONTENT = 16;
 constexpr int SANITIZER_UNWIND_REGISTER_NO_CALLBACK = -2;
@@ -99,18 +97,16 @@ size_t GetGwpAsanFpFrames(void* frames, size_t capacity, size_t numFrames, size_
     if (fpBacktrace == nullptr) {
         return 0;
     }
+    size_t available = (numFrames < capacity) ? (capacity - numFrames) : 0;
+    // Reserve for the async stack only when the thread really has one.
     size_t reserved = HasAsyncStack() ? (ASYNC_LINK_LAYER + ASYNC_MAX_CONTENT) : 0;
-    uint32_t requestCount = (capacity > reserved) ? static_cast<uint32_t>(capacity - reserved) : 0;
-    std::vector<void*> pcArray(requestCount, nullptr);
+    uint32_t requestCount = (available > reserved) ? static_cast<uint32_t>(available - reserved) : 0;
     void* frameAddr = (currentFrameAddr == 0) ? __builtin_frame_address(0) :
         reinterpret_cast<void*>(currentFrameAddr);
-    uint32_t syncCount = fpBacktrace->BacktraceFromFp(frameAddr, pcArray.data(), requestCount, true);
     size_t* gwpFrames = static_cast<size_t*>(frames);
-    for (size_t i = 0; i < syncCount && numFrames < capacity; ++i) {
-        gwpFrames[numFrames] = reinterpret_cast<size_t>(pcArray[i]);
-        ++numFrames;
-    }
-    return numFrames;
+    uint32_t syncCount = fpBacktrace->BacktraceFromFp(
+        frameAddr, reinterpret_cast<void**>(gwpFrames + numFrames), requestCount, true);
+    return numFrames + syncCount;
 }
 
 size_t GwpAsanUnwindImpl(size_t* frame_buf, size_t num_frames, size_t max_record_stack,
