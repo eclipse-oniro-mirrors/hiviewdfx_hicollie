@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "async_stack.h"
 #include "watchdog_sanitizer_unwind.h"
 
 #if defined(__aarch64__)
@@ -207,11 +208,18 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest008C, TestSize.
  */
 HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest008D, TestSize.Level2)
 {
-    // Must run before Test010A initializes the shared fp unwinder instance. A non-null
-    // buffer with a non-zero capacity is required so the earlier null/capacity guards
-    // are skipped and the g_fpBacktrace == nullptr branch is the one that returns 0.
+    // The g_fpBacktrace == nullptr branch is only reachable before the shared fp
+    // unwinder is created. That state cannot be reset from the test, so instead of
+    // relying on declaration order, probe it: an initialized unwinder really unwinds
+    // and reports frames, an uninitialized one returns zero. A non-null buffer with a
+    // non-zero capacity is required so the earlier null/capacity guards are skipped.
     size_t frames[FRAME_CAPACITY] = {0};
-    EXPECT_EQ(GetGwpAsanFpFrames(frames, FRAME_CAPACITY, 0, 0), 0U);
+    size_t result = GetGwpAsanFpFrames(frames, FRAME_CAPACITY, 0, 0);
+    if (result != 0) {
+        // Some other test already initialized the unwinder (shuffled/sharded runs).
+        GTEST_SKIP() << "fp unwinder already initialized, branch not reachable";
+    }
+    EXPECT_EQ(result, 0U);
 }
 
 /**
@@ -457,18 +465,40 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest022, TestSize.L
 
 /**
  * @tc.name: WatchdogSanitizerUnwindTest023
- * @tc.desc: HasAsyncStack reports a stable result for the calling thread
+ * @tc.desc: HasAsyncStack reflects the submitter stack id of the calling thread
  * @tc.type: FUNC
  */
 HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest023, TestSize.Level2)
 {
-    // Whether DfxGetSubmitterStackId is exported (or the thread owns a submitter
-    // stack) depends on the host, so the assertion must be environment adaptive
-    // instead of pinning a fixed return value. The call itself covers the
-    // HasAsyncStack entry and whichever dlsym / submitter-id branch this host hits.
-    bool first = HasAsyncStack();
-    bool second = HasAsyncStack();
-    EXPECT_EQ(first, second);
+    // DfxGetSubmitterStackId is resolved once inside InitGwpAsanUnwinderIfNeed
+    // (non-empty bundle), which stores the pointer (covers the store() line). Drive
+    // that init explicitly so this case does not depend on Test009 running first.
+    InitGwpAsanUnwinderIfNeed("com.ohos.unittest");
+    // Bring up the async-stack TLS key without dlopening the Ark runtime, so the
+    // thread-local submitter id can be set and read below.
+    ASSERT_TRUE(DfxInitAsyncStackWithDebug(false));
+    // DfxGetSubmitterStackId always reads the TLS slot, but DfxSetSubmitterStackId
+    // only writes it in MODE_LAST_STACKTRACE. Pin the mode so the set below lands in
+    // the same slot the get reads, otherwise the true arm is unreachable.
+    SetAsyncStackMode(MODE_LAST_STACKTRACE);
+
+    // No submitter id on this thread yet: covers the "getSubmitterStackId() != 0"
+    // false arm.
+    ASSERT_EQ(DfxGetSubmitterStackId(), 0U);
+    EXPECT_FALSE(HasAsyncStack());
+
+    // After setting a submitter id the same check must go true, covering the true
+    // arm. Assert the id is actually visible through the C API first, so a broken
+    // set cannot silently leave the true arm uncovered.
+    constexpr uint64_t stackId = 0x1234;
+    DfxSetSubmitterStackId(stackId);
+    ASSERT_EQ(DfxGetSubmitterStackId(), stackId);
+    EXPECT_TRUE(HasAsyncStack());
+
+    // Clear the id so later cases see a clean thread-local state again.
+    DfxPopSubmitterStackId(stackId);
+    ASSERT_EQ(DfxGetSubmitterStackId(), 0U);
+    EXPECT_FALSE(HasAsyncStack());
 }
 
 /**
@@ -522,13 +552,11 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest027, TestSize.L
 {
     ASSERT_EQ(InitFpBacktraceAndStitch(), 1U);
     size_t frames[FRAME_CAPACITY] = {0};
-    int stackProbe = 0;
-    size_t stackStart = reinterpret_cast<size_t>(&stackProbe);
-    // A non-zero current_frame_addr selects the "(currentFrameAddr == 0) ? ... : addr"
+    // A non-zero currentFrameAddr selects the "(currentFrameAddr == 0) ? ... : addr"
     // false arm instead of the builtin fallback already exercised by Test017.
     size_t frameAddr = reinterpret_cast<size_t>(__builtin_frame_address(0));
     ASSERT_NE(frameAddr, 0U);
-    size_t result = GwpAsanUnwindImpl(frames, 0, FRAME_CAPACITY, frameAddr, stackStart, stackStart + STACK_RANGE);
+    size_t result = GetGwpAsanFpFrames(frames, FRAME_CAPACITY, 0, frameAddr);
     EXPECT_GT(result, 0U);
     EXPECT_LE(result, FRAME_CAPACITY);
     EXPECT_NE(frames[0], 0U);
@@ -624,20 +652,18 @@ HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest030, TestSize.L
 
 /**
  * @tc.name: WatchdogSanitizerUnwindTest031
- * @tc.desc: GwpAsanUnwindImpl preserves the first pre-recorded frame when numFrames is one
+ * @tc.desc: GetGwpAsanFpFrames preserves the first pre-recorded frame when numFrames is one
  * @tc.type: FUNC
  */
 HWTEST_F(WatchdogSanitizerUnwindTest, WatchdogSanitizerUnwindTest031, TestSize.Level2)
 {
     ASSERT_EQ(InitFpBacktraceAndStitch(), 1U);
-    // Drive the numFrames != 0 path through the public entry: the first slot holds
-    // the pre-recorded frame (e.g. fault PC) and must not be overwritten.
+    // Drive the numFrames != 0 path: the first slot holds the pre-recorded frame
+    // (e.g. fault PC) and must not be overwritten.
     constexpr size_t sentinel = 0xDEADBEEF;
     size_t frames[FRAME_CAPACITY] = {0};
     frames[0] = sentinel;
-    int stackProbe = 0;
-    size_t stackStart = reinterpret_cast<size_t>(&stackProbe);
-    size_t result = GwpAsanUnwindImpl(frames, 1, FRAME_CAPACITY, 0, stackStart, stackStart + STACK_RANGE);
+    size_t result = GetGwpAsanFpFrames(frames, FRAME_CAPACITY, 1, 0);
     EXPECT_EQ(frames[0], sentinel);
     EXPECT_GE(result, 1U);
     EXPECT_LE(result, FRAME_CAPACITY);
