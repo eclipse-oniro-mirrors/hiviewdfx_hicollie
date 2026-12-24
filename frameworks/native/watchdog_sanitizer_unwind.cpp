@@ -36,6 +36,7 @@ std::atomic<OHOS::HiviewDFX::FpBacktrace*> g_fpBacktrace{nullptr};
 std::atomic<StitchXsansAsyncFn> g_stitchXsansAsyncFn{nullptr};
 std::atomic<DfxXsanRegisterUnwinderFn> g_xsanRegisterUnwinder{nullptr};
 std::atomic<SanitizerDwarfUnwindFn> g_sanitizerDwarfUnwind{nullptr};
+std::atomic<GetSubmitterStackIdFn> g_getSubmitterStackId{nullptr};
 }
 
 void LoadSanitizerDwarfUnwind()
@@ -63,10 +64,20 @@ void LoadStitchFunc()
     g_stitchXsansAsyncFn.store(stitchXsansAsync, std::memory_order_release);
 }
 
+void LoadSubmitterStackIdFunc()
+{
+    auto getSubmitterStackId = reinterpret_cast<GetSubmitterStackIdFn>(
+        dlsym(RTLD_DEFAULT, "DfxGetSubmitterStackId"));
+    if (getSubmitterStackId == nullptr) {
+        XCOLLIE_LOGD("Failed to dlsym DfxGetSubmitterStackId.");
+        return;
+    }
+    g_getSubmitterStackId.store(getSubmitterStackId, std::memory_order_release);
+}
+
 bool HasAsyncStack()
 {
-    static GetSubmitterStackIdFn getSubmitterStackId = reinterpret_cast<GetSubmitterStackIdFn>(
-        dlsym(RTLD_DEFAULT, "DfxGetSubmitterStackId"));
+    GetSubmitterStackIdFn getSubmitterStackId = g_getSubmitterStackId.load(std::memory_order_acquire);
     if (getSubmitterStackId == nullptr) {
         return false;
     }
@@ -138,6 +149,7 @@ void InitGwpAsanUnwinderIfNeed(const std::string& bundleName)
     static std::once_flag onceFlag;
     std::call_once(onceFlag, [] {
         XCOLLIE_LOGD("Start init GwpAsan unwind callbacks.");
+        LoadSubmitterStackIdFunc();
         using RegisterUnwinderFn = int (*)(GwpAsanUnwindCallbacks*);
         auto registerUnwinder = reinterpret_cast<RegisterUnwinderFn>(
             dlsym(RTLD_DEFAULT, "libc_gwp_asan_set_unwind_callbacks"));
