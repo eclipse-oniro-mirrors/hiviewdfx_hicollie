@@ -19,7 +19,13 @@
             "hicollie_kick_watchdog_enable",
             "hicollie_asyncbinderspacefull_enable",
             "hicollie_foundation_ffrt_watchdog_early_init_enable",
-            "hicollie_ffrt_callback_time_sec"
+            "hicollie_ffrt_callback_time_sec",
+            "hicollie_lite_timer_enable",
+            "hicollie_lite_kernel_heartbeat_enable",
+            "hicollie_lite_fault_reporter_enable",
+            "hicollie_lite_binder_peer_capture_enable",
+            "hicollie_lite_process_capture_enable",
+            "hicollie_lite_hisysevent_enable"
         ],
         "syscap": [
             "SystemCapability.HiviewDFX.HiCollie"
@@ -54,6 +60,7 @@
         },
         "build": {
             "sub_component": [
+                "//base/hiviewdfx/hicollie:hicollie_lite_targets",
                 "//base/hiviewdfx/hicollie/interfaces/app:libapp_hicollie",
                 "//base/hiviewdfx/hicollie/interfaces/native/innerkits:libhicollie",
                 "//base/hiviewdfx/hicollie/frameworks/native/thread_sampler:libthread_sampler",

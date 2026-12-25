@@ -15,6 +15,7 @@
 
 #ifndef RELIABILITY_XCOLLIE_H
 #define RELIABILITY_XCOLLIE_H
+#include <functional>
 #include <string>
 #include "singleton.h"
 #include "xcollie_define.h"

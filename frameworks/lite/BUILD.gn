@@ -1,0 +1,157 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/lite/config/component/lite_component.gni")
+
+import("//base/hiviewdfx/hicollie/lite/hicollie_lite.gni")
+
+if (hicollie_lite_sysfreeze_enabled ||
+    (ohos_kernel_type == "linux" && hicollie_lite_fault_reporter_enable &&
+     hicollie_lite_binder_peer_capture_enable)) {
+  import("//base/hiviewdfx/faultloggerd/faultloggerd.gni")
+  _broker_uid = "FAULTLOGGERD_SMALL_BROKER_UID=$faultloggerd_report_broker_service_uid"
+}
+
+config("hicollie_lite_public_config") {
+  include_dirs = [
+    "include",
+    "../../interfaces/native/innerkits/include/xcollie",
+    "../../interfaces/native/innerkits/include",
+    "//commonlibrary/c_utils/base/include",
+  ]
+}
+
+if (hicollie_lite_timer_enable || hicollie_lite_kernel_heartbeat_enable) {
+  lite_library("hicollie_lite") {
+    target_type = "shared_library"
+    sources = []
+    if (hicollie_lite_timer_enable) {
+      sources += [ "src/xcollie.cpp" ]
+    }
+    deps = []
+    public_configs = [ ":hicollie_lite_public_config" ]
+    defines = [
+      "SMALL_DIAGNOSTICS_HICOLLIE_TIMER_CAPACITY=$hicollie_lite_timer_pool_capacity",
+    ]
+    if (hicollie_lite_kernel_heartbeat_enable || hicollie_lite_sysfreeze_enabled) {
+      include_dirs = [ "//base/hiviewdfx/hilog_lite/interfaces/native/innerkits" ]
+      deps += [ "//base/hiviewdfx/hilog_lite/frameworks/featured:hilog_shared" ]
+    }
+    if (hicollie_lite_sysfreeze_enabled) {
+      defines += [
+        "HICOLLIE_LITE_SYSFREEZE_ENABLE",
+        _broker_uid,
+        "is_ohos_lite",
+      ]
+      include_dirs += [
+        "//base/hiviewdfx/faultloggerd/interfaces/common",
+        "//base/hiviewdfx/faultloggerd/interfaces/innerkits/procinfo/include",
+      ]
+      deps += [ ":fault_report_writer" ]
+    }
+    if (hicollie_lite_kernel_heartbeat_enable) {
+      sources += [ "src/core_process_kernel_heartbeat.cpp" ]
+      defines += [
+        "HICOLLIE_LITE_KERNEL_HEARTBEAT_ENABLE",
+        "SMALL_DIAGNOSTICS_KERNEL_HEARTBEAT_TIMEOUT_SEC=$hicollie_lite_kernel_heartbeat_timeout_sec",
+        "SMALL_DIAGNOSTICS_KERNEL_HEARTBEAT_KICK_SEC=$hicollie_lite_kernel_heartbeat_kick_sec",
+      ]
+    }
+    cflags_cc = [
+      "-Wall",
+      "-Wextra",
+      "-fno-exceptions",
+    ]
+  }
+} else {
+  group("hicollie_lite") {
+  }
+}
+
+# Report collection and persistence are explicitly selected by a service
+# consumer. Linking the fixed-pool Timer core alone must not pull in
+# faultloggerd, an unwinder, capture code, or report I/O.
+config("hicollie_lite_fault_reporter_config") {
+  include_dirs = [
+    "include",
+    "//base/hiviewdfx/faultloggerd/interfaces/common",
+    "//base/hiviewdfx/faultloggerd/interfaces/innerkits/faultloggerd_client/include",
+    "//base/hiviewdfx/hilog_lite/interfaces/native/innerkits",
+  ]
+}
+
+if (ohos_kernel_type == "linux" && hicollie_lite_fault_reporter_enable) {
+  lite_library("hicollie_lite_fault_reporter") {
+    target_type = "shared_library"
+    sources = [ "src/hicollie_fault_reporter.cpp" ]
+    public_configs = [ ":hicollie_lite_fault_reporter_config" ]
+    include_dirs = [
+      "//base/hiviewdfx/faultloggerd/interfaces/innerkits/procinfo/include",
+    ]
+    deps = []
+    defines = []
+    if (hicollie_lite_binder_peer_capture_enable) {
+      sources += [ "src/binder_peer_stack_lite.cpp" ]
+      defines += [
+        "HICOLLIE_FAULT_BINDER_PEER_CAPTURE_ENABLE",
+        _broker_uid,
+      ]
+    } else {
+      sources += [ "src/binder_peer_stack_lite_stub.cpp" ]
+    }
+    if (hicollie_lite_process_capture_enable) {
+      defines += [ "HICOLLIE_FAULT_PROCESS_CAPTURE_ENABLE" ]
+      include_dirs += [ "//base/hiviewdfx/faultloggerd/interfaces/innerkits/dump_catcher/include" ]
+      deps += [ "//base/hiviewdfx/faultloggerd/interfaces/innerkits/dump_catcher:libdfx_dumpcatcher" ]
+    }
+    cflags_cc = [
+      "-Wall",
+      "-Wextra",
+      "-fno-exceptions",
+    ]
+  }
+} else {
+  group("hicollie_lite_fault_reporter") {
+  }
+}
+
+# SysFreeze-only. The application writer and its event switch belong to abilityms.
+if (hicollie_lite_sysfreeze_enabled) {
+  lite_library("fault_report_writer") {
+    target_type = "shared_library"
+    sources = [ "src/fault_log_file_writer.cpp" ]
+    defines = [
+      "is_ohos_lite",
+      _broker_uid,
+    ]
+    include_dirs = [ "//base/hiviewdfx/faultloggerd/interfaces/innerkits/procinfo/include" ]
+    deps = [
+      ":hicollie_lite_fault_reporter",
+      "//base/hiviewdfx/faultloggerd/interfaces/innerkits/faultloggerd_client:libfaultloggerd",
+      "//base/hiviewdfx/hilog_lite/frameworks/featured:hilog_shared",
+    ]
+    if (hicollie_lite_hisysevent_enable) {
+      defines += [ "HICOLLIE_SYSFREEZE_HISYSEVENT_ENABLE" ]
+      sources += [ "src/fault_log_event_reporter.cpp" ]
+      deps += [ "//base/hiviewdfx/hisysevent/interfaces/native/innerkits/hisysevent/small:hisysevent_small" ]
+    }
+    cflags_cc = [
+      "-Wall",
+      "-Wextra",
+      "-fno-exceptions",
+    ]
+  }
+} else {
+  group("fault_report_writer") {
+  }
+}
